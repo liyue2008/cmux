@@ -76,6 +76,9 @@ export async function GET(request: Request): Promise<Response> {
       }));
       return jsonResponse({ vms });
     },
+    () => ({
+      requestedBillingTeamId: requestedVmTeamIdFromRequest(request),
+    }),
   );
 }
 
@@ -202,6 +205,8 @@ export async function POST(request: Request): Promise<Response> {
         "cmux.billing.plan_id": entitlements.planId,
         "cmux.billing.requested_team_id_set": !!requestedBillingTeamId,
         "cmux.vm.max_active": entitlements.maxActiveVms,
+        "cmux.vm.max_total_created_set": entitlements.maxTotalCreatedVms !== null,
+        "cmux.vm.max_total_created": entitlements.maxTotalCreatedVms,
       });
 
       let created;
@@ -212,6 +217,7 @@ export async function POST(request: Request): Promise<Response> {
           billingTeamId: entitlements.billingTeamId,
           billingPlanId: entitlements.planId,
           maxActiveVms: entitlements.maxActiveVms,
+          maxTotalCreatedVms: entitlements.maxTotalCreatedVms,
           image,
           imageVersion: imageSelection.imageVersion,
           provider,
@@ -226,7 +232,9 @@ export async function POST(request: Request): Promise<Response> {
         }
         if (isVmLimitExceededError(err)) {
           return jsonResponse({
-            error: "vm_active_limit_exceeded",
+            error: err.kind === "total_created_vms"
+              ? "vm_total_limit_exceeded"
+              : "vm_active_limit_exceeded",
             limit: err.limit,
             billingTeamId: err.billingTeamId,
           }, 402);
@@ -252,5 +260,29 @@ export async function POST(request: Request): Promise<Response> {
         createdAt: created.createdAt,
       });
     },
+    vmCreateAuthOptions,
   );
+}
+
+async function vmCreateAuthOptions(request: Request) {
+  return {
+    requestedBillingTeamId: requestedVmTeamIdFromRequest(request) ??
+      await requestedVmTeamIdFromBody(request),
+  };
+}
+
+async function requestedVmTeamIdFromBody(request: Request): Promise<string | null> {
+  try {
+    const rawText = await request.clone().text();
+    if (rawText.length === 0) return null;
+    const raw = JSON.parse(rawText);
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const candidate = raw as Record<string, unknown>;
+    const bodyBillingTeamId = candidate.billingTeamId ?? candidate.teamId;
+    return typeof bodyBillingTeamId === "string" && bodyBillingTeamId.trim()
+      ? bodyBillingTeamId.trim()
+      : null;
+  } catch {
+    return null;
+  }
 }

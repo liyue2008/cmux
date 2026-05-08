@@ -38,7 +38,7 @@ export class VmImageConfigError extends Data.TaggedError("VmImageConfigError")<{
 }> {}
 
 export class VmLimitExceededError extends Data.TaggedError("VmLimitExceededError")<{
-  readonly kind: "active_vms";
+  readonly kind: "active_vms" | "total_created_vms";
   readonly billingTeamId: string;
   readonly limit: number;
 }> {}

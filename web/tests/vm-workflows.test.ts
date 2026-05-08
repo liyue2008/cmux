@@ -228,6 +228,58 @@ describe("VM Effect workflows", () => {
     expect(createCalls).toBe(0);
   });
 
+  dbTest("enforces total created VM limits per billing team before provider create", async () => {
+    if (!sql) throw new Error("test database not initialized");
+    await sql`truncate cloud_vm_billing_grants, cloud_vm_usage_events, cloud_vm_leases, cloud_vms restart identity cascade`;
+    await sql`
+      insert into cloud_vms (user_id, billing_team_id, billing_plan_id, provider, provider_vm_id, image_id, status)
+      select 'user-workflow-total-owner', 'team-workflow-total', 'free', 'e2b',
+        'provider-vm-total-' || n::text, 'cmuxd-ws:test', 'destroyed'
+      from generate_series(1, 20) as n
+    `;
+
+    let createCalls = 0;
+    const provider: VmProviderGatewayShape = {
+      create: () =>
+        Effect.sync(() => {
+          createCalls += 1;
+          return {
+            provider: "e2b" as const,
+            providerVmId: "provider-vm-total-21",
+            status: "running" as const,
+            image: "cmuxd-ws:test",
+            createdAt: Date.now(),
+          };
+        }),
+      destroy: () => Effect.void,
+      exec: () => Effect.succeed({ exitCode: 0, stdout: "", stderr: "" }),
+      openAttach: () => Effect.fail(new Error("unused") as never),
+      openSSH: () => Effect.fail(new Error("unused") as never),
+      revokeSSHIdentity: () => Effect.void,
+    };
+
+    const error = await Effect.runPromise(
+      createVm({
+        userId: "user-workflow-total-new",
+        billingCustomerType: "team",
+        billingTeamId: "team-workflow-total",
+        billingPlanId: "free",
+        maxActiveVms: 10,
+        maxTotalCreatedVms: 20,
+        provider: "e2b",
+        image: "cmuxd-ws:test",
+        idempotencyKey: "total-new-1",
+      }).pipe(
+        Effect.flip,
+        Effect.provide(providerLayer(provider)),
+      ),
+    );
+
+    expect(error).toBeInstanceOf(VmLimitExceededError);
+    expect(error).toMatchObject({ kind: "total_created_vms", limit: 20 });
+    expect(createCalls).toBe(0);
+  });
+
   dbTest("returns in-progress for concurrent same-key creates before active limit checks", async () => {
     if (!sql) throw new Error("test database not initialized");
     const testSql = sql;

@@ -39,6 +39,7 @@ export type VmRepositoryShape = {
     readonly image: string;
     readonly imageVersion?: string | null;
     readonly maxActiveVms: number;
+    readonly maxTotalCreatedVms?: number | null;
     readonly idempotencyKey?: string;
   }) => Effect.Effect<BeginCreateResult, VmDatabaseError | VmLimitExceededError>;
   readonly markCreateRunning: (input: {
@@ -236,6 +237,29 @@ export const VmRepositoryLive = Layer.succeed(VmRepository, {
                 billingTeamId: input.billingTeamId,
                 limit: input.maxActiveVms,
               });
+            }
+
+            if (input.maxTotalCreatedVms !== null && input.maxTotalCreatedVms !== undefined) {
+              const [totalCreated] = await tx
+                .select({ total: count() })
+                .from(cloudVms)
+                .where(
+                  and(
+                    ne(cloudVms.status, "failed"),
+                    or(
+                      eq(cloudVms.billingTeamId, input.billingTeamId),
+                      and(isNull(cloudVms.billingTeamId), eq(cloudVms.userId, input.userId)),
+                    ),
+                  ),
+                );
+              const totalCreatedCount = Number(totalCreated?.total ?? 0);
+              if (totalCreatedCount >= input.maxTotalCreatedVms) {
+                throw new VmLimitExceededError({
+                  kind: "total_created_vms",
+                  billingTeamId: input.billingTeamId,
+                  limit: input.maxTotalCreatedVms,
+                });
+              }
             }
 
             const [vm] = await tx

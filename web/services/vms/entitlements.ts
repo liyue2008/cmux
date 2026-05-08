@@ -6,6 +6,7 @@ export type VmEntitlements = {
   readonly billingCustomerType: BillingCustomerType;
   readonly billingTeamId: string;
   readonly maxActiveVms: number;
+  readonly maxTotalCreatedVms: number | null;
 };
 
 export type VmEntitlementOptions = {
@@ -45,6 +46,7 @@ export function resolveVmEntitlements(
     billingCustomerType: billing.billingCustomerType,
     billingTeamId: billing.billingTeamId,
     maxActiveVms: activeVmLimitForPlan(planId, env),
+    maxTotalCreatedVms: totalCreatedVmLimitForPlan(planId, env),
   };
 }
 
@@ -118,6 +120,21 @@ function activeVmLimitForPlan(planId: string, env: Record<string, string | undef
   }
 
   return positiveInteger(env.CMUX_VM_PAID_MAX_ACTIVE_VMS ?? "10", "CMUX_VM_PAID_MAX_ACTIVE_VMS");
+}
+
+function totalCreatedVmLimitForPlan(planId: string, env: Record<string, string | undefined>): number | null {
+  const planKey = planId.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase();
+  const specific = env[`CMUX_VM_PLAN_${planKey}_MAX_TOTAL_CREATED_VMS`];
+  if (specific?.trim()) return positiveInteger(specific, `CMUX_VM_PLAN_${planKey}_MAX_TOTAL_CREATED_VMS`);
+
+  if (planId === "free") {
+    return positiveInteger(env.CMUX_VM_FREE_MAX_TOTAL_CREATED_VMS ?? "20", "CMUX_VM_FREE_MAX_TOTAL_CREATED_VMS");
+  }
+
+  const paid = env.CMUX_VM_PAID_MAX_TOTAL_CREATED_VMS;
+  return paid?.trim()
+    ? positiveInteger(paid, "CMUX_VM_PAID_MAX_TOTAL_CREATED_VMS")
+    : null;
 }
 
 function normalizedPlanId(planId: string): string {
